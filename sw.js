@@ -1,5 +1,5 @@
 // Offline support. Change the version number whenever you edit any file of the app.
-const CACHE = 'euro-wallet-v7';
+const CACHE = 'euro-wallet-v8';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'vendor/jsQR.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

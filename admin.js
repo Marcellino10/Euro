@@ -71,8 +71,9 @@
   $('date').onchange = () => autoTick('date', 'pick');
   autoTick('date', 'pick');
 
-  /* ---------- add a missed Euro ---------- */
+  /* ---------- add missed Euros (one or many members) ---------- */
   let members = [];
+  const selected = new Set();
   function gMsg(text, ok) { $('gMsg').textContent = text; $('gMsg').className = ok === undefined ? '' : (ok ? 'ok' : 'bad'); }
   async function adminCall(body) {
     const url = (window.EURO_CONFIG || {}).syncUrl;
@@ -88,44 +89,176 @@
     if (!j.ok) throw new Error(j.error === 'not allowed' ? 'The sheet refused the request. Is your phone clock right, and is the sheet script updated?' : (j.error || 'Error'));
     return j;
   }
+  const iso = (t) => '⁨' + t + '⁩';
+
+  // Make names comparable: ignore case, extra spaces, Arabic diacritics and letter variants (أ إ آ ا, ة ه, ى ي)
+  function norm(t) {
+    return String(t).toLowerCase()
+      .replace(/[ً-ٰٟـ]/g, '')
+      .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  }
+  function findMember(typed) {
+    const q = norm(typed);
+    if (!q) return { status: 'skip' };
+    let hits = members.filter((m) => norm(m.name) === q);
+    if (hits.length === 1) return { status: 'ok', m: hits[0] };
+    if (hits.length > 1) return { status: 'many', list: hits };
+    // Words in any order: first try whole words ("مينا فهمي" finds "مينا جرجس فهمي"),
+    // then let each typed word be the start of a name word ("مين فهم" finds it too)
+    const words = q.split(' ');
+    const has = (whole) => (m) => { const mw = norm(m.name).split(' '); return words.every((w) => mw.some((x) => whole ? x === w : x.indexOf(w) === 0)); };
+    hits = members.filter(has(true));
+    if (!hits.length) hits = members.filter(has(false));
+    // A member spelled in the other alphabet could be the one meant too, so don't pick alone if one sounds the same
+    if (hits.length === 1) {
+      const also = members.filter((m) => m !== hits[0] && soundsLike(q, m.name, false));
+      if (also.length) return { status: 'many', list: hits.concat(also) };
+    }
+    if (hits.length === 1) return { status: 'ok', m: hits[0] };
+    if (hits.length > 1) return { status: 'many', list: hits };
+    // Last try: same sound in the other alphabet ("مينا جرجس" finds "Mina Gerges")
+    hits = members.filter((m) => soundsLike(q, m.name, false));
+    if (hits.length === 1) return { status: 'sound', m: hits[0] };
+    if (hits.length > 1) return { status: 'many', list: hits };
+    return { status: 'none' };
+  }
+
+  // Rough sound of one name word, the same for Arabic and English spellings: its consonants only.
+  // مينا = Mina = "mn", جرجس = Gerges = "grgs", يوسف = Youssef = "sf", بيشوي = Bishoy = "bS"
+  const AR_SOUND = { 'ب': 'b', 'ت': 't', 'ث': 't', 'ج': 'g', 'ح': 'h', 'خ': 'k', 'د': 'd', 'ذ': 'd', 'ر': 'r', 'ز': 'z',
+    'س': 's', 'ش': 'S', 'ص': 's', 'ض': 'd', 'ط': 't', 'ظ': 'z', 'غ': 'g', 'ف': 'f', 'ق': 'k', 'ك': 'k', 'ل': 'l',
+    'م': 'm', 'ن': 'n', 'ه': 'h' };   // vowels (ا و ي), ع and ء are left out, like English vowels
+  function sound(w) {
+    let s;
+    if (/[a-z]/.test(w)) {
+      s = w.replace(/x/g, 'ks').replace(/sh/g, 'S').replace(/ch|kh|ck/g, 'k').replace(/th/g, 't').replace(/ph/g, 'f')
+        .replace(/gh/g, 'g').replace(/c(?=[eiy])/g, 's').replace(/[cq]/g, 'k').replace(/j/g, 'g').replace(/v/g, 'f')
+        .replace(/p/g, 'b').replace(/[^bdfghklmnrstzS]/g, '');
+    } else {
+      s = Array.from(w, (ch) => AR_SOUND[ch] || '').join('');
+    }
+    return s.replace(/(.)\1+/g, '$1').replace(/(.)h$/, '$1');   // "ss" = "s"; final ه / h is silent (تريزه = Tereza)
+  }
+  // Every typed word must sound like one of the member's words (or, while searching, like its start)
+  function soundsLike(q, name, start) {
+    const typed = q.split(' ').map(sound).filter(Boolean);
+    if (!typed.length) return false;
+    const mine = norm(name).split(' ').map(sound);
+    return typed.every((w) => mine.some((x) => start ? x.indexOf(w) === 0 : x === w));
+  }
+
   function showMembers() {
-    const q = $('memberSearch').value.trim().toLowerCase();
-    const sel = $('member'); const keep = sel.value; sel.textContent = '';
-    members.filter((m) => !q || m.name.toLowerCase().indexOf(q) >= 0).forEach((m) => {
-      const o = document.createElement('option'); o.value = m.id; o.textContent = '\u2068' + m.name + '\u2069 — ' + m.total + ' €'; sel.appendChild(o);
+    const q = norm($('memberSearch').value);
+    const box = $('memberList'); box.textContent = '';
+    const list = members.filter((m) => !q || norm(m.name).indexOf(q) >= 0 || soundsLike(q, m.name, true));
+    if (!list.length) {
+      const d = document.createElement('div'); d.className = 'empty';
+      d.textContent = members.length ? 'No name matches.' : 'Tap "Load members".'; box.appendChild(d);
+    }
+    list.forEach((m) => {
+      const l = document.createElement('label');
+      const c = document.createElement('input'); c.type = 'checkbox'; c.checked = selected.has(m.id);
+      c.onchange = () => { if (c.checked) selected.add(m.id); else selected.delete(m.id); countSel(); };
+      const n = document.createElement('span'); n.textContent = m.name; n.dir = 'auto';
+      const t = document.createElement('span'); t.className = 'tot'; t.textContent = m.total + ' €';
+      l.appendChild(c); l.appendChild(n); l.appendChild(t); box.appendChild(l);
     });
-    if (keep) sel.value = keep;
+    countSel();
+  }
+  function countSel() { $('selCount').textContent = selected.size + ' selected'; }
+  $('selClear').onclick = () => { selected.clear(); showMembers(); };
+
+  async function loadMembers() {
+    members = (await adminCall({ action: 'members' })).members;
+    const ids = new Set(members.map((m) => m.id));
+    Array.from(selected).forEach((id) => { if (!ids.has(id)) selected.delete(id); });
+    showMembers();
   }
   $('loadMembers').onclick = async () => {
     if (!key) return alert('Load your admin-key.json file first.');
     $('loadMembers').disabled = true; gMsg('Loading…');
-    try { members = (await adminCall({ action: 'members' })).members; showMembers(); gMsg(members.length + ' members'); }
+    try { await loadMembers(); gMsg(members.length + ' members'); }
     catch (e) { gMsg(e.message, false); }
     $('loadMembers').disabled = false;
   };
   $('memberSearch').oninput = showMembers;
+
+  function line(box, label, items) {
+    if (!items.length) return;
+    const p = document.createElement('div'); p.className = 'res';
+    const b = document.createElement('b'); b.textContent = label + ' (' + items.length + '): ';
+    p.appendChild(b); p.appendChild(document.createTextNode(items.join('، '))); box.appendChild(p);
+  }
+  $('pickNames').onclick = async () => {
+    const box = $('pickMsg'); box.textContent = '';
+    const typed = $('names').value.split(/[\n,،;]+/)
+      .map((x) => x.replace(/^[\s\d٠-٩.)\-–:]+/, '').trim())   // drop list numbering: "1." "2)" "١-"
+      .filter(Boolean);
+    if (!typed.length) { box.textContent = 'Write at least one name.'; return; }
+    if (!members.length) {
+      if (!key) return alert('Load your admin-key.json file first.');
+      $('pickNames').disabled = true; box.textContent = 'Loading members…';
+      try { await loadMembers(); box.textContent = ''; }
+      catch (e) { box.textContent = e.message; }
+      $('pickNames').disabled = false;
+      if (!members.length) return;
+    }
+    const ok = [], bySound = [], none = [], many = [];
+    typed.forEach((t) => {
+      const r = findMember(t);
+      if (r.status === 'ok') { selected.add(r.m.id); ok.push(iso(r.m.name)); }
+      else if (r.status === 'sound') { selected.add(r.m.id); bySound.push(iso(t) + ' → ' + iso(r.m.name)); }
+      else if (r.status === 'none') none.push(iso(t));
+      else if (r.status === 'many') many.push(iso(t) + ' → ' + r.list.map((m) => iso(m.name)).join(' / '));
+    });
+    line(box, 'Selected', ok);
+    line(box, 'Selected by sound (other spelling), please check', bySound);
+    line(box, 'Not found', none);
+    line(box, 'More than one match, tick the right one by hand', many);
+    $('memberSearch').value = ''; showMembers();
+  };
+  $('clearNames').onclick = () => { $('names').value = ''; $('pickMsg').textContent = ''; $('names').focus(); };
+
   $('gDate').onchange = () => autoTick('gDate', 'gPick');
   $('grant').onclick = async () => {
     if (!key) return alert('Load your admin-key.json file first.');
-    const id = $('member').value;
-    const m = members.find((x) => x.id === id);
-    if (!m) return gMsg('Choose a member first.', false);
+    const chosen = members.filter((m) => selected.has(m.id));
+    if (!chosen.length) return gMsg('Select at least one member.', false);
     const date = $('gDate').value;
     if (!date) return gMsg('Choose a date.', false);
     const acts = Array.from(document.querySelectorAll('#gPick input:checked'), (i) => i.value);
     if (!acts.length) return gMsg('Tick at least one activity.', false);
+    if (chosen.length > 1 && !confirm('Add ' + acts.length + ' € to each of ' + chosen.length + ' members for ' + date + '?')) return;
     const d8 = date.replace(/-/g, '');
-    $('grant').disabled = true; gMsg('Adding…');
+    $('grant').disabled = true;
     try {
       const events = [];
-      for (const a of acts) {
-        const code = await makeCode(a, d8, 1);
-        events.push({ code: code.split('.').slice(0, 5).join('.'), ts: Date.now() });
+      for (const a of acts) events.push((await makeCode(a, d8, 1)).split('.').slice(0, 5).join('.'));
+      const added = [], had = [], failed = [];
+      let euros = 0;
+      for (let k = 0; k < chosen.length; k++) {
+        const m = chosen[k];
+        gMsg('Adding ' + (k + 1) + ' / ' + chosen.length + '…');
+        try {
+          const j = await adminCall({ action: 'grant', memberId: m.id, events: events.map((c) => ({ code: c, ts: Date.now() })) });
+          m.total = j.total;
+          if (j.added) { added.push(iso(m.name) + ' +' + j.added); euros += j.added; } else had.push(iso(m.name));
+          selected.delete(m.id);
+        } catch (e) {
+          failed.push(iso(m.name));
+          if (/connection|refused/.test(e.message)) { gMsg(e.message, false); }
+        }
       }
-      const j = await adminCall({ action: 'grant', memberId: id, events: events });
-      m.total = j.total; showMembers();
-      if (j.added) gMsg('Added ' + j.added + ' € to ' + m.name + '. New total: ' + j.total + ' €', true);
-      else gMsg(m.name + ' already has ' + (acts.length > 1 ? 'these activities' : 'this activity') + ' on that date. Nothing added.', false);
+      const box = $('gMsg'); box.textContent = '';
+      box.className = failed.length ? 'bad' : 'ok';
+      const head = document.createElement('div');
+      head.textContent = 'Done: ' + euros + ' € added to ' + added.length + ' of ' + chosen.length + ' members.';
+      box.appendChild(head);
+      line(box, 'Added', added);
+      line(box, 'Already had it, nothing added', had);
+      line(box, 'Failed, still selected, try again', failed);
+      showMembers();
     } catch (e) { gMsg(e.message, false); }
     $('grant').disabled = false;
   };

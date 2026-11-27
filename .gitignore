@@ -1,0 +1,12 @@
+# Secrets: this repo is public. Never commit these.
+admin-key.json
+*admin-key*.json
+Code.gs
+*.gs
+
+# Notes for Claude Code (kept local, not published)
+CLAUDE.md
+
+# Local clutter
+.DS_Store
+Thumbs.db
