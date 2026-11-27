@@ -63,13 +63,74 @@
   const now = new Date();
   $('date').value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
   // Friday -> Mass, Service, Class. Thursday -> Tasbeha.
-  function autoTick() {
-    const day = new Date($('date').value + 'T12:00:00').getDay();
+  function autoTick(dateId, pickId) {
+    const day = new Date($(dateId).value + 'T12:00:00').getDay();
     if (day !== 5 && day !== 4) return;
-    document.querySelectorAll('#pick input').forEach((i) => { i.checked = day === 5 ? i.value !== 't' : i.value === 't'; });
+    document.querySelectorAll('#' + pickId + ' input').forEach((i) => { i.checked = day === 5 ? i.value !== 't' : i.value === 't'; });
   }
-  $('date').onchange = autoTick;
-  autoTick();
+  $('date').onchange = () => autoTick('date', 'pick');
+  autoTick('date', 'pick');
+
+  /* ---------- add a missed Euro ---------- */
+  let members = [];
+  function gMsg(text, ok) { $('gMsg').textContent = text; $('gMsg').className = ok === undefined ? '' : (ok ? 'ok' : 'bad'); }
+  async function adminCall(body) {
+    const url = (window.EURO_CONFIG || {}).syncUrl;
+    if (!url) throw new Error('The Google Sheet link (syncUrl) is missing in config.js.');
+    const ts = Date.now();
+    const hk = await crypto.subtle.importKey('raw', enc.encode(key.secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    body.admin = { ts: ts, sig: b64u(await crypto.subtle.sign('HMAC', hk, enc.encode('admin.' + ts))) };
+    let res;
+    try {
+      res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+    } catch (e) { throw new Error('No connection to the Google Sheet. Check your internet.'); }
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.error === 'not allowed' ? 'The sheet refused the request. Is your phone clock right, and is the sheet script updated?' : (j.error || 'Error'));
+    return j;
+  }
+  function showMembers() {
+    const q = $('memberSearch').value.trim().toLowerCase();
+    const sel = $('member'); const keep = sel.value; sel.textContent = '';
+    members.filter((m) => !q || m.name.toLowerCase().indexOf(q) >= 0).forEach((m) => {
+      const o = document.createElement('option'); o.value = m.id; o.textContent = '\u2068' + m.name + '\u2069 — ' + m.total + ' €'; sel.appendChild(o);
+    });
+    if (keep) sel.value = keep;
+  }
+  $('loadMembers').onclick = async () => {
+    if (!key) return alert('Load your admin-key.json file first.');
+    $('loadMembers').disabled = true; gMsg('Loading…');
+    try { members = (await adminCall({ action: 'members' })).members; showMembers(); gMsg(members.length + ' members'); }
+    catch (e) { gMsg(e.message, false); }
+    $('loadMembers').disabled = false;
+  };
+  $('memberSearch').oninput = showMembers;
+  $('gDate').onchange = () => autoTick('gDate', 'gPick');
+  $('grant').onclick = async () => {
+    if (!key) return alert('Load your admin-key.json file first.');
+    const id = $('member').value;
+    const m = members.find((x) => x.id === id);
+    if (!m) return gMsg('Choose a member first.', false);
+    const date = $('gDate').value;
+    if (!date) return gMsg('Choose a date.', false);
+    const acts = Array.from(document.querySelectorAll('#gPick input:checked'), (i) => i.value);
+    if (!acts.length) return gMsg('Tick at least one activity.', false);
+    const d8 = date.replace(/-/g, '');
+    $('grant').disabled = true; gMsg('Adding…');
+    try {
+      const events = [];
+      for (const a of acts) {
+        const code = await makeCode(a, d8, 1);
+        events.push({ code: code.split('.').slice(0, 5).join('.'), ts: Date.now() });
+      }
+      const j = await adminCall({ action: 'grant', memberId: id, events: events });
+      m.total = j.total; showMembers();
+      if (j.added) gMsg('Added ' + j.added + ' € to ' + m.name + '. New total: ' + j.total + ' €', true);
+      else gMsg(m.name + ' already has ' + (acts.length > 1 ? 'these activities' : 'this activity') + ' on that date. Nothing added.', false);
+    } catch (e) { gMsg(e.message, false); }
+    $('grant').disabled = false;
+  };
+  $('gDate').value = $('date').value;
+  autoTick('gDate', 'gPick');
   keyState();
   window.__makeCode = makeCode;
 })();

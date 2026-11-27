@@ -132,6 +132,7 @@
 
   /* ---------- sync with the Google Sheet ---------- */
   let syncing = false;
+  let lastPull = 0;   // when we last asked the sheet for Euros added by the servant
   async function post(body) {
     const res = await fetch(CFG.syncUrl, {
       method: 'POST',
@@ -155,14 +156,17 @@
   async function sync() {
     if (syncing || !CFG.syncUrl || !profile) return;
     const pending = events.filter((e) => !e.synced);
-    if (!pending.length && profile.registered) return;
+    if (!pending.length && profile.registered && Date.now() - lastPull < 10 * 60000) return;
     if (navigator.onLine === false) return;
     syncing = true; renderSync();
     try {
       const j = await post({ v: 1, memberId: profile.id, name: profile.name, events: pending.map((e) => ({ code: e.code, ts: e.ts })) });
       if (j && j.ok) {
         profile.registered = true; store.set('profile', profile);
+        const before = total();
         mergeServer(j.events);
+        lastPull = Date.now();
+        if (total() > before) setTimeout(bump, 50);
       }
     } catch (e) { /* offline or server unreachable: stays queued, retried later */ }
     syncing = false; render();
@@ -298,13 +302,14 @@
     }
     requestAnimationFrame(tick);
   }
+  function bump() { const b = $('balance').parentNode; b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); }
   async function handleCode(text) {
     const r = await redeem(text);
     showResult(r);
     if (r.ok) {
       if (navigator.vibrate) navigator.vibrate(120);
       render();
-      const b = $('balance').parentNode; b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump');
+      bump();
       sync();
     }
   }
