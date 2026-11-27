@@ -258,6 +258,9 @@
       line(box, 'Added', added);
       line(box, 'Already had it, nothing added', had);
       line(box, 'Failed, still selected, try again', failed);
+      // Ready for the next group: empty the search, the pasted names and their message, and fold the paste box
+      $('memberSearch').value = ''; $('names').value = ''; $('pickMsg').textContent = '';
+      $('names').closest('details').open = false;
       showMembers();
     } catch (e) { gMsg(e.message, false); }
     $('grant').disabled = false;
