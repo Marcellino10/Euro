@@ -24,6 +24,7 @@
   .mlist .empty { padding: .8rem; color: #6b7690; }
   .res { margin: .3rem 0; } .res b { color: #16203a; }
   #codes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  #codes:not(:empty) { margin-bottom: 1rem; }
   .qr { background: #fff; border: 2px solid #0f2454; border-radius: 18px; padding: 1rem; text-align: center; break-inside: avoid; cursor: pointer; }
   .qr h2 { margin: 0; font-size: 1.5rem; } .qr h3 { margin: 0 0 .4rem; font-weight: 600; color: #47557a; }
   .qr svg { width: 100%; max-width: 340px; height: auto; }
@@ -64,6 +65,8 @@
     <p style="margin:.6rem 0 0;font-size:.9rem;color:#6b7690">Each member can collect each activity once per date. Codes work only on that date, in their scanning window: Mass 7:00-9:00, Service 10:00-10:35, Class 11:00-11:40 (Friday), Tasbeha 19:00-20:00 (Thursday). Picking a Friday or Thursday ticks the right activities. Tap a code to show it full screen.</p>
   </div>
 
+  <div id="codes"></div>
+
   <div class="panel noprint" id="grantPanel">
     <h2 style="font-size:1.1rem;margin:0 0 .6rem">Add missed Euros</h2>
     <div class="row">
@@ -97,8 +100,6 @@
     <div id="gMsg" style="margin:.7rem 0 0;font-weight:600"></div>
     <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">1 Euro per ticked activity for every selected member. Anyone who already has that activity on that date gets nothing extra. It shows in their wallet the next time they open the app online.</p>
   </div>
-
-  <div id="codes"></div>
 </main>
 <script src="config.js"></script>
 <script src="vendor/qrcode.js"></script>
