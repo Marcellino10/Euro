@@ -265,6 +265,141 @@
     } catch (e) { gMsg(e.message, false); }
     $('grant').disabled = false;
   };
+  /* ---------- bonus Euros: each member gets his own amount ---------- */
+  // Sent as activity "b": one bonus per member per date, 1 to 99 Euros (the sheet's Code.gs must know "b")
+  let bonus = [];   // [{ m: member, amount, err }]
+  function bMsg(text, ok) { $('bMsg').textContent = text; $('bMsg').className = ok === undefined ? '' : (ok ? 'ok' : 'bad'); }
+  function renderBonus() {
+    const box = $('bList'); box.textContent = '';
+    bonus.forEach((r, i) => {
+      const row = document.createElement('div'); row.className = 'brow';
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.dir = 'auto'; nm.textContent = r.m.name;
+      const amt = document.createElement('input'); amt.type = 'number'; amt.min = 1; amt.max = 99; amt.value = r.amount;
+      amt.setAttribute('aria-label', 'Bonus for ' + r.m.name);
+      amt.oninput = () => { r.amount = amt.value; };
+      const eu = document.createElement('span'); eu.textContent = '€';
+      const st = document.createElement('span'); st.className = 'st'; st.textContent = r.err || '';
+      const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Remove';
+      x.onclick = () => { bonus.splice(i, 1); renderBonus(); };
+      const why = document.createElement('input'); why.type = 'text'; why.className = 'why'; why.maxLength = 100; why.dir = 'auto';
+      why.placeholder = 'Reason, shown to the member (optional)'; why.value = r.note || '';
+      why.setAttribute('aria-label', 'Reason for ' + r.m.name);
+      why.oninput = () => { r.note = why.value; };
+      row.appendChild(nm); row.appendChild(amt); row.appendChild(eu); row.appendChild(st); row.appendChild(x); row.appendChild(why);
+      box.appendChild(row);
+    });
+  }
+  let bLoading = false;
+  $('bSearch').oninput = async () => {
+    const q = norm($('bSearch').value), found = $('bFound');
+    if (!q) { found.hidden = true; return; }
+    if (!members.length) {
+      if (!key) { found.hidden = true; return bMsg('Load your admin-key.json file first.', false); }
+      if (bLoading) return;
+      bLoading = true; bMsg('Loading members…');
+      try { await loadMembers(); bMsg(''); } catch (e) { bMsg(e.message, false); }
+      bLoading = false;
+      if (!members.length) return;
+      return $('bSearch').oninput();   // show results for whatever is typed by now
+    }
+    found.textContent = '';
+    const list = members.filter((m) => norm(m.name).indexOf(q) >= 0 || soundsLike(q, m.name, true)).slice(0, 8);
+    if (!list.length) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = 'No name matches.'; found.appendChild(d); }
+    list.forEach((m) => {
+      const b = document.createElement('button'); b.className = 'found';
+      const n = document.createElement('span'); n.dir = 'auto'; n.textContent = m.name;
+      const t = document.createElement('span'); t.className = 'tot'; t.textContent = m.total + ' €';
+      b.appendChild(n); b.appendChild(t);
+      b.onclick = () => {
+        // A new row starts with the previous row's amount and reason (handy for a group); change them if needed
+        const last = bonus[bonus.length - 1];
+        if (!bonus.some((r) => r.m.id === m.id)) bonus.push({ m: m, amount: last ? last.amount : 1, note: last ? last.note : '' });
+        $('bSearch').value = ''; found.hidden = true; renderBonus();
+        const amt = $('bList').lastChild && $('bList').lastChild.querySelector('input[type=number]'); if (amt) amt.select();
+      };
+      found.appendChild(b);
+    });
+    found.hidden = false;
+  };
+  $('giveBonus').onclick = async () => {
+    if (!key) return alert('Load your admin-key.json file first.');
+    if (!bonus.length) return bMsg('Add at least one member.', false);
+    const date = $('bDate').value;
+    if (!date) return bMsg('Choose a date.', false);
+    let bad = false;
+    bonus.forEach((r) => { const v = Number(r.amount); r.err = Number.isInteger(v) && v >= 1 && v <= 99 ? '' : '1 to 99'; if (r.err) bad = true; });
+    if (bad) { renderBonus(); return bMsg('Each amount must be a whole number from 1 to 99.', false); }
+    const sum = bonus.reduce((s, r) => s + Number(r.amount), 0);
+    if (!confirm('Give ' + sum + ' € in bonuses to ' + bonus.length + ' member' + (bonus.length === 1 ? '' : 's') + ' for ' + date + '?')) return;
+    const d8 = date.replace(/-/g, '');
+    $('giveBonus').disabled = true;
+    const given = [], had = [], failed = [];
+    let euros = 0, stop = null;
+    for (let k = 0; k < bonus.length && !stop; k++) {
+      const r = bonus[k];
+      bMsg('Giving ' + (k + 1) + ' / ' + bonus.length + '…');
+      try {
+        const code = (await makeCode('b', d8, Number(r.amount))).split('.').slice(0, 5).join('.');
+        const note = String(r.note || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+        const j = await adminCall({ action: 'grant', memberId: r.m.id, events: [{ code: code, ts: Date.now(), note: note }] });
+        r.m.total = j.total; r.done = true;
+        if (j.added) { given.push(iso(r.m.name) + ' +' + r.amount); euros += Number(r.amount); } else had.push(iso(r.m.name));
+      } catch (e) {
+        r.err = 'failed'; failed.push(iso(r.m.name));
+        if (/connection|refused/.test(e.message)) stop = e.message;   // would fail for everyone: stop here
+      }
+    }
+    bonus = bonus.filter((r) => !r.done);   // keep only the ones to try again
+    renderBonus(); showMembers();
+    const box = $('bMsg'); box.textContent = ''; box.className = failed.length || stop ? 'bad' : 'ok';
+    const head = document.createElement('div');
+    head.textContent = stop || ('Done: ' + euros + ' € in bonuses to ' + given.length + ' member' + (given.length === 1 ? '' : 's') + '.');
+    box.appendChild(head);
+    line(box, 'Given', given);
+    line(box, 'Already had a bonus on that date, nothing added', had);
+    line(box, 'Failed, still on the list, try again', failed);
+    $('giveBonus').disabled = false;
+  };
+
+  /* ---------- verse of the day ---------- */
+  function vMsg(text, ok) { $('vMsg').textContent = text; $('vMsg').className = ok === undefined ? '' : (ok ? 'ok' : 'bad'); }
+  function showVerseNow(v, lk) {
+    $('vNowText').textContent = v ? v.text + (v.ref ? '\n— ' + v.ref : '') : 'no verse';
+    $('vNowText').dir = 'auto';
+    const box = $('vLikes');
+    box.hidden = !v || !lk;
+    if (v && lk) box.textContent = '❤️ ' + lk.count + (lk.count === 1 ? ' member loved it' : ' members loved it') + (lk.count ? ': ' + lk.names.map(iso).join('، ') : '');
+  }
+  async function verseCall(body, btn, busy) {
+    if (!key) return alert('Load your admin-key.json file first.');
+    if (btn) btn.disabled = true;
+    vMsg(busy);
+    try {
+      const j = await adminCall(Object.assign({ action: 'verse' }, body));
+      showVerseNow(j.verse, j.likes);
+      return j;
+    } catch (e) {
+      vMsg(e.message === 'unknown action' ? 'The sheet script is not updated yet: paste the new Code.gs and redeploy it.' : e.message, false);
+    } finally { if (btn) btn.disabled = false; }
+  }
+  $('vSend').onclick = async () => {
+    const text = $('vText').value.trim(), ref = $('vRef').value.trim();
+    if (!text) return vMsg('Write the verse first.', false);
+    if (!confirm('Send this verse to all members?\n\n' + text + (ref ? '\n— ' + ref : ''))) return;
+    const j = await verseCall({ op: 'set', text: text, ref: ref }, $('vSend'), 'Sending…');
+    if (j) { vMsg('Sent. Members see it the next time they open the app online.', true); $('vText').value = ''; $('vRef').value = ''; }
+  };
+  $('vRemove').onclick = async () => {
+    if (!confirm('Remove the verse from the members\' app?')) return;
+    const j = await verseCall({ op: 'set', text: '', ref: '' }, $('vRemove'), 'Removing…');
+    if (j) vMsg('Removed. It disappears from the app at the next sync.', true);
+  };
+  $('vRefresh').onclick = async () => { const j = await verseCall({ op: 'get' }, $('vRefresh'), 'Checking…'); if (j) vMsg(''); };
+  // Show what members currently see (needs the key and internet)
+  if (key && (window.EURO_CONFIG || {}).syncUrl) verseCall({ op: 'get' }, null, '').then((j) => { if (j) vMsg(''); });
+  else $('vNowText').textContent = '(load the key to see it)';
+
+  $('bDate').value = $('date').value;
   $('gDate').value = $('date').value;
   autoTick('gDate', 'gPick');
   keyState();

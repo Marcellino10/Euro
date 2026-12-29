@@ -25,6 +25,16 @@
   .res { margin: .3rem 0; } .res b { color: #16203a; }
   #codes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
   #codes:not(:empty) { margin-bottom: 1rem; }
+  .mlist button.found { display: flex; width: 100%; gap: .6rem; background: none; color: inherit; font-weight: 400; text-align: start; border-radius: 0; border-bottom: 1px solid #eef1f7; }
+  #bList { margin-top: .6rem; display: flex; flex-direction: column; gap: .35rem; }
+  #vText { width: 100%; font: inherit; padding: .5rem .7rem; border-radius: 10px; border: 1px solid #c9d1e3; line-height: 1.6; }
+  .vnow { margin-bottom: .6rem; padding: .5rem .7rem; border-radius: 10px; background: #fff8e6; border: 1px solid #f5d27a; font-size: .9rem; }
+  .vnow span { font-weight: 600; white-space: pre-line; }
+  .vlikes { margin-top: .4rem; color: #b0173a; font-weight: 600; white-space: normal; }
+  .brow input.why { flex: 1 1 100%; width: auto; }
+  .brow { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .4rem .6rem; border-radius: 10px; background: #fff8e6; border: 1px solid #f5d27a; }
+  .brow .nm { flex: 1; font-weight: 600; } .brow input { width: 4.5rem; } .brow .st { font-size: .85rem; color: #d23c3c; }
+  .brow button.x { background: none; color: #6b7690; padding: 0 .4rem; font-size: 1.2rem; }
   .qr { background: #fff; border: 2px solid #0f2454; border-radius: 18px; padding: 1rem; text-align: center; break-inside: avoid; cursor: pointer; }
   .qr h2 { margin: 0; font-size: 1.5rem; } .qr h3 { margin: 0 0 .4rem; font-weight: 600; color: #47557a; }
   .qr svg { width: 100%; max-width: 340px; height: auto; }
@@ -99,6 +109,35 @@
     </div>
     <div id="gMsg" style="margin:.7rem 0 0;font-weight:600"></div>
     <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">1 Euro per ticked activity for every selected member. Anyone who already has that activity on that date gets nothing extra. It shows in their wallet the next time they open the app online.</p>
+  </div>
+
+  <div class="panel noprint" id="bonusPanel">
+    <h2 style="font-size:1.1rem;margin:0 0 .6rem">Bonus Euros</h2>
+    <input type="search" id="bSearch" placeholder="Type a name to add a member" style="width:100%" dir="auto">
+    <div id="bFound" class="mlist" hidden></div>
+    <div id="bList"></div>
+    <div class="row" style="margin-top:.8rem">
+      <label for="bDate">Date</label><input type="date" id="bDate">
+      <button id="giveBonus">Give bonuses</button>
+    </div>
+    <div id="bMsg" style="margin:.7rem 0 0;font-weight:600"></div>
+    <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">Add members, set each one's amount (1 to 99 €) and, if you like, the reason (the member sees it in the app when the bonus arrives), then give them all at once. A new row copies the amount and reason of the one above. Each member can get one bonus per date; to give more on the same day, put the full amount in that one bonus. It shows in their wallet as «بونص» the next time they open the app online.</p>
+  </div>
+
+  <div class="panel noprint" id="versePanel">
+    <h2 style="font-size:1.1rem;margin:0 0 .6rem">Verse of the day</h2>
+    <div id="vNow" class="vnow">Now showing: <span id="vNowText">…</span>
+      <div id="vLikes" class="vlikes" hidden></div>
+      <button class="light" id="vRefresh" style="margin-top:.4rem;padding:.25rem .7rem;font-size:.85rem">Refresh</button>
+    </div>
+    <textarea id="vText" rows="4" maxlength="500" dir="auto" placeholder="اكتب الآية هنا"></textarea>
+    <input type="text" id="vRef" maxlength="80" dir="auto" placeholder="Reference, e.g. يوحنا ٣: ١٦" style="width:100%;margin-top:.4rem">
+    <div class="row" style="margin-top:.5rem">
+      <button id="vSend">Send verse</button>
+      <button class="light" id="vRemove">Remove verse</button>
+    </div>
+    <div id="vMsg" style="margin:.7rem 0 0;font-weight:600"></div>
+    <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">Send it whenever you like. Members see it as a pop-up the next time they open the app online, then as a card on their home screen (also offline) until you send a new one or remove it.</p>
   </div>
 </main>
 <script src="config.js"></script>

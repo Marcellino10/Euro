@@ -7,7 +7,8 @@
     m: { ar: 'قداس', en: 'Mass', ico: '⛪' },
     s: { ar: 'فقرة افتتاحية', en: 'Service', ico: '🎤' },
     c: { ar: 'درس الفصل', en: 'Class', ico: '📖' },
-    t: { ar: 'تسبحة', en: 'Tasbeha', ico: '🎶' }
+    t: { ar: 'تسبحة', en: 'Tasbeha', ico: '🎶' },
+    b: { ar: 'بونص', en: 'Bonus', ico: '🎁' }   // given by a servant from the admin page, never scanned
   };
 
   const T = {
@@ -31,6 +32,8 @@
       eEarly: ['لسه بدري', 'الكود ده بيشتغل من الساعة '],
       eClosed: ['الوقت خلص', 'ميعاد تسجيل الفقرة دي انتهى.'],
       eCam: ['الكاميرا مش شغّالة', 'اسمح للتطبيق باستخدام الكاميرا من الإعدادات وجرّب تاني.'],
+      bonusTitle: (v) => `🎁 بونص ${v} يورو!`, bonusText: 'الخادم إدّالك بونص. برافو عليك!',
+      verseTitle: 'آية اليوم', like: '🤍 عجبتني الآية', liked: '❤️ حبّيت الآية دي', likedHist: 'حبّيت آية اليوم',
       install: 'تثبيت', tipIos: 'للتثبيت: دوس على زر المشاركة ثم «إضافة إلى الشاشة الرئيسية»',
       tipAndroid: 'ثبّت التطبيق على موبايلك عشان يشتغل من غير إنترنت', otherLang: 'English'
     },
@@ -54,6 +57,8 @@
       eEarly: ['Too early', 'This code works from '],
       eClosed: ['Time is over', 'Scanning for this activity has closed.'],
       eCam: ['Camera not available', 'Allow camera access for this app in settings and try again.'],
+      bonusTitle: (v) => `🎁 ${v} Euro bonus!`, bonusText: 'Your servant gave you a bonus. Well done!',
+      verseTitle: 'Verse of the day', like: '🤍 I love this verse', liked: '❤️ You loved this verse', likedHist: 'Loved the verse of the day',
       install: 'Install', tipIos: 'To install: tap the Share button, then "Add to Home Screen"',
       tipAndroid: 'Install the app on your phone so it works offline', otherLang: 'عربي'
     }
@@ -66,7 +71,10 @@
   };
   let lang = store.get('lang', CFG.lang === 'en' ? 'en' : 'ar');
   let profile = store.get('profile', null);          // {id, name, registered}
-  let events = store.get('events', []);              // {key, act, date, value, ts, code, synced}
+  let events = store.get('events', []);              // {key, act, date, value, ts, code, synced, note?}
+  let verse = store.get('verse', null);              // {id, text, ref}: verse of the day sent by the servant
+  let likes = store.get('likes', []);                // {id, text, ref, ts, synced}: verses the member loved
+  const saveLikes = () => store.set('likes', likes);
   const t = (k) => T[lang][k];
   const saveEvents = () => store.set('events', events);
 
@@ -141,35 +149,111 @@
     });
     return res.json();
   }
+  // Returns the events that were new to this phone
   function mergeServer(list) {
-    const have = {};
+    const have = {}, fresh = [];
     events.forEach((e) => { have[e.key] = e; });
     (list || []).forEach((s) => {
       const c = parseCode(s.code);
       if (!c) return;
-      if (have[c.key]) have[c.key].synced = true;
-      else events.push({ key: c.key, act: c.act, date: c.date, value: c.value, ts: s.ts || Date.now(), code: c.msg, synced: true });
+      const note = typeof s.note === 'string' ? s.note.slice(0, 100) : '';   // the servant's reason for a bonus
+      if (have[c.key]) { have[c.key].synced = true; if (note) have[c.key].note = note; }
+      else {
+        const e = { key: c.key, act: c.act, date: c.date, value: c.value, ts: s.ts || Date.now(), code: c.msg, synced: true };
+        if (note) e.note = note;
+        events.push(e); fresh.push(e);
+      }
     });
     events.sort((a, b) => a.ts - b.ts);
     saveEvents();
+    return fresh;
   }
   async function sync() {
     if (syncing || !CFG.syncUrl || !profile) return;
     const pending = events.filter((e) => !e.synced);
-    if (!pending.length && profile.registered && Date.now() - lastPull < 10 * 60000) return;
+    const newLikes = likes.filter((l) => !l.synced);
+    if (!pending.length && !newLikes.length && profile.registered && Date.now() - lastPull < 10 * 60000) return;
     if (navigator.onLine === false) return;
     syncing = true; renderSync();
     try {
-      const j = await post({ v: 1, memberId: profile.id, name: profile.name, events: pending.map((e) => ({ code: e.code, ts: e.ts })) });
+      const j = await post({ v: 1, memberId: profile.id, name: profile.name, events: pending.map((e) => ({ code: e.code, ts: e.ts })),
+        likes: newLikes.map((l) => ({ id: l.id, ts: l.ts })) });
       if (j && j.ok) {
+        mergeLikes(j.likes, newLikes);
         profile.registered = true; store.set('profile', profile);
         const before = total();
-        mergeServer(j.events);
+        const gifts = mergeServer(j.events).filter((e) => e.act === 'b');
         lastPull = Date.now();
         if (total() > before) setTimeout(bump, 50);
+        if (gifts.length) popups.push(() => showBonus(gifts));
+        takeVerse(j.verse);
       }
     } catch (e) { /* offline or server unreachable: stays queued, retried later */ }
     syncing = false; render();
+    setTimeout(nextPopup, 60);
+  }
+  // The sheet's list of verses this member loved: marks ours as sent, adds ones from another phone (restore).
+  // Missing = older sheet script: keep ours waiting. A like we sent that the sheet refused (its verse is gone) is dropped,
+  // so it doesn't wait forever.
+  function mergeLikes(list, sent) {
+    if (!Array.isArray(list)) return;
+    const have = {}, onSheet = {};
+    likes.forEach((l) => { have[l.id] = l; });
+    list.forEach((s) => {
+      const id = Number(s.id);
+      if (!id) return;
+      onSheet[id] = true;
+      if (have[id]) have[id].synced = true;
+      else likes.push({ id: id, text: String(s.text || '').slice(0, 500), ref: String(s.ref || '').slice(0, 80), ts: Number(s.ts) || Date.now(), synced: true });
+    });
+    const refused = {};
+    (sent || []).forEach((l) => { if (!onSheet[l.id]) refused[l.id] = true; });
+    likes = likes.filter((l) => l.synced || !refused[l.id]);
+    saveLikes();
+  }
+  const isLiked = () => !!verse && likes.some((l) => l.id === verse.id);
+  $('verseLike').onclick = () => {
+    if (!verse || isLiked()) return;
+    likes.push({ id: verse.id, text: verse.text, ref: verse.ref, ts: Date.now(), synced: false });
+    saveLikes();
+    if (navigator.vibrate) navigator.vibrate(40);
+    render();
+    const b = $('verseLike'); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+    sync();
+  };
+
+  // Verse of the day from the sheet: null = the servant removed it, missing = older sheet script (keep ours)
+  function takeVerse(v) {
+    if (v === undefined) return;
+    if (!v || !v.text) { verse = null; store.set('verse', null); return; }
+    const isNew = !verse || verse.id !== v.id;
+    verse = { id: v.id, text: String(v.text).slice(0, 500), ref: String(v.ref || '').slice(0, 80) };
+    store.set('verse', verse);
+    if (isNew) popups.push(showVerse);
+  }
+
+  // Messages from the servant (bonus, verse) wait their turn for the pop-up sheet
+  const popups = [];
+  function nextPopup() {
+    if (!popups.length || !$('result').hidden || scanning) return;
+    popups.shift()();
+  }
+  // A bonus just arrived from the servant: tell the member, with the servant's reason
+  function showBonus(list) {
+    const notes = list.map((e) => e.note).filter(Boolean);
+    $('resultIcon').innerHTML = '<span class="coin">€</span>';
+    $('resultTitle').textContent = t('bonusTitle')(list.reduce((s, e) => s + e.value, 0));
+    $('resultText').textContent = notes.length ? notes.join(' • ') : t('bonusText');
+    $('resultAgain').hidden = true;
+    $('result').hidden = false;
+  }
+  function showVerse() {
+    if (!verse) return nextPopup();
+    $('resultIcon').textContent = '📖';
+    $('resultTitle').textContent = t('verseTitle');
+    $('resultText').textContent = verse.text + (verse.ref ? '\n— ' + verse.ref : '');
+    $('resultAgain').hidden = true;
+    $('result').hidden = false;
   }
 
   /* ---------- rendering ---------- */
@@ -203,26 +287,57 @@
     $('balance').textContent = total();
     renderSync();
 
+    $('verseCard').hidden = !verse;
+    if (verse) {
+      $('verseText').textContent = verse.text; $('verseRef').textContent = verse.ref ? '— ' + verse.ref : '';
+      const on = isLiked();
+      $('verseLike').textContent = t(on ? 'liked' : 'like');
+      $('verseLike').classList.toggle('on', on);
+      $('verseLike').setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+
     const acts = $('acts'); acts.textContent = '';
     Object.keys(ACTS).forEach((k) => {
       const n = events.filter((e) => e.act === k).reduce((s, e) => s + e.value, 0);
-      const d = document.createElement('div'); d.className = 'act';
+      if (k === 'b' && !n) return;   // the bonus tile shows up only once the member has a bonus
+      const d = document.createElement('div'); d.className = 'act' + (k === 'b' ? ' bonus' : '');
       d.innerHTML = '<div class="ico"></div><div class="num"></div><div class="lbl"></div>';
       d.children[0].textContent = ACTS[k].ico; d.children[1].textContent = n; d.children[2].textContent = ACTS[k][lang];
       acts.appendChild(d);
     });
 
     const ul = $('history'); ul.textContent = '';
-    const recent = events.slice().sort((a, b) => b.ts - a.ts).slice(0, 30);
+    // Euros and loved verses together, newest first
+    const recent = events.concat(likes.map((l) => Object.assign({ like: true }, l))).sort((a, b) => b.ts - a.ts).slice(0, 30);
     if (!recent.length) {
       const li = document.createElement('li'); li.className = 'empty'; li.textContent = t('empty'); ul.appendChild(li);
     }
     recent.forEach((e) => {
       const li = document.createElement('li');
       li.innerHTML = '<span class="ico"></span><span class="what"><div></div><div class="when"></div></span><span class="plus"></span>';
+      if (e.like) {
+        const d = new Date(e.ts);
+        li.className = 'liked';
+        li.children[0].textContent = '❤️';
+        li.children[1].children[0].textContent = t('likedHist');
+        li.children[1].children[1].textContent = fmtDate('' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'));
+        const n = document.createElement('div'); n.className = 'note'; n.dir = 'auto';
+        n.textContent = e.ref || (e.text.length > 70 ? e.text.slice(0, 70) + '…' : e.text);
+        li.children[1].appendChild(n);
+        if (!e.synced && CFG.syncUrl) {
+          const w = document.createElement('span'); w.className = 'wait'; w.textContent = ' · ' + t('waiting');
+          li.children[1].children[1].appendChild(w);
+        }
+        ul.appendChild(li);
+        return;
+      }
       li.children[0].textContent = ACTS[e.act].ico;
       li.children[1].children[0].textContent = ACTS[e.act][lang];
       li.children[1].children[1].textContent = fmtDate(e.date);
+      if (e.note) {
+        const n = document.createElement('div'); n.className = 'note'; n.dir = 'auto'; n.textContent = e.note;
+        li.children[1].appendChild(n);
+      }
       if (!e.synced && CFG.syncUrl) {
         const w = document.createElement('span'); w.className = 'wait'; w.textContent = ' · ' + t('waiting');
         li.children[1].children[1].appendChild(w);
@@ -255,8 +370,9 @@
       if (j && j.ok) {
         profile = { id: id, name: j.name, registered: true };
         store.set('profile', profile);
-        events = []; mergeServer(j.events);
-        render();
+        events = []; mergeServer(j.events); takeVerse(j.verse);
+        likes = []; mergeLikes(j.likes);
+        render(); setTimeout(nextPopup, 60);
       } else setupMsg('badCode');
     } catch (e) { setupMsg('needNet'); }
     $('restoreBtn').disabled = false;
@@ -329,7 +445,7 @@
   }
   $('scanBtn').onclick = startScan;
   $('scanCancel').onclick = stopScan;
-  $('resultOk').onclick = () => { $('result').hidden = true; };
+  $('resultOk').onclick = () => { $('result').hidden = true; setTimeout(nextPopup, 250); };
   $('resultAgain').onclick = startScan;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && scanning) stopScan();
