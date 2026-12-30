@@ -289,6 +289,52 @@
       box.appendChild(row);
     });
   }
+  // New rows take the "For everyone" amount and reason; each row can still be changed on its own
+  function addBonusRow(m) {
+    if (bonus.some((r) => r.m.id === m.id)) return false;
+    bonus.push({ m: m, amount: $('bAllAmt').value || 1, note: $('bAllWhy').value });
+    return true;
+  }
+  $('bApply').onclick = () => {
+    if (!bonus.length) return bMsg('Add members first, then apply.', false);
+    bonus.forEach((r) => { r.amount = $('bAllAmt').value || 1; r.note = $('bAllWhy').value; r.err = ''; });
+    renderBonus(); bMsg('Amount and reason set for all ' + bonus.length + ' members.', true);
+  };
+  async function ensureMembers(msg) {
+    if (members.length) return true;
+    if (!key) { alert('Load your admin-key.json file first.'); return false; }
+    msg('Loading members…');
+    try { await loadMembers(); msg(''); } catch (e) { msg(e.message); }
+    return members.length > 0;
+  }
+  // Paste many names: same matching as "Add missed Euros" (spelling, any word order, Arabic/English sound)
+  $('bAddNames').onclick = async () => {
+    const box = $('bPickMsg'); box.textContent = '';
+    const typed = $('bNames').value.split(/[\n,،;]+/)
+      .map((x) => x.replace(/^[\s\d\u0660-\u0669.)\-–:]+/, '').trim())   // drop list numbering: "1." "2)" "١-"
+      .filter(Boolean);
+    if (!typed.length) { box.textContent = 'Write at least one name.'; return; }
+    $('bAddNames').disabled = true;
+    const ok = await ensureMembers((t) => { box.textContent = t; });
+    $('bAddNames').disabled = false;
+    if (!ok) return;
+    const added = [], bySound = [], none = [], many = [];
+    typed.forEach((t) => {
+      const r = findMember(t);
+      if (r.status === 'ok') { addBonusRow(r.m); added.push(iso(r.m.name)); }
+      else if (r.status === 'sound') { addBonusRow(r.m); bySound.push(iso(t) + ' → ' + iso(r.m.name)); }
+      else if (r.status === 'none') none.push(iso(t));
+      else if (r.status === 'many') many.push(iso(t) + ' → ' + r.list.map((m) => iso(m.name)).join(' / '));
+    });
+    renderBonus();
+    line(box, 'Added', added);
+    line(box, 'Added by sound (other spelling), please check', bySound);
+    line(box, 'Not found', none);
+    line(box, 'More than one match, add the right one with the search box', many);
+    if (!none.length && !many.length) $('bNames').value = '';   // keep the box only if something needs fixing
+  };
+  $('bClearNames').onclick = () => { $('bNames').value = ''; $('bPickMsg').textContent = ''; $('bNames').focus(); };
+
   let bLoading = false;
   $('bSearch').oninput = async () => {
     const q = norm($('bSearch').value), found = $('bFound');
@@ -311,9 +357,7 @@
       const t = document.createElement('span'); t.className = 'tot'; t.textContent = m.total + ' €';
       b.appendChild(n); b.appendChild(t);
       b.onclick = () => {
-        // A new row starts with the previous row's amount and reason (handy for a group); change them if needed
-        const last = bonus[bonus.length - 1];
-        if (!bonus.some((r) => r.m.id === m.id)) bonus.push({ m: m, amount: last ? last.amount : 1, note: last ? last.note : '' });
+        addBonusRow(m);
         $('bSearch').value = ''; found.hidden = true; renderBonus();
         const amt = $('bList').lastChild && $('bList').lastChild.querySelector('input[type=number]'); if (amt) amt.select();
       };
@@ -358,6 +402,10 @@
     line(box, 'Given', given);
     line(box, 'Already had a bonus on that date, nothing added', had);
     line(box, 'Failed, still on the list, try again', failed);
+    if (!bonus.length) {   // all done: ready for the next group
+      $('bAllAmt').value = 1; $('bAllWhy').value = ''; $('bNames').value = ''; $('bPickMsg').textContent = '';
+      $('bPaste').open = false;
+    }
     $('giveBonus').disabled = false;
   };
 

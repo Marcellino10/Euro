@@ -31,6 +31,7 @@
   .vnow { margin-bottom: .6rem; padding: .5rem .7rem; border-radius: 10px; background: #fff8e6; border: 1px solid #f5d27a; font-size: .9rem; }
   .vnow span { font-weight: 600; white-space: pre-line; }
   .vlikes { margin-top: .4rem; color: #b0173a; font-weight: 600; white-space: normal; }
+  .ball { padding: .6rem .7rem; border-radius: 10px; background: #f3f5fa; border: 1px solid #e3e7f0; }
   .brow input.why { flex: 1 1 100%; width: auto; }
   .brow { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .4rem .6rem; border-radius: 10px; background: #fff8e6; border: 1px solid #f5d27a; }
   .brow .nm { flex: 1; font-weight: 600; } .brow input { width: 4.5rem; } .brow .st { font-size: .85rem; color: #d23c3c; }
@@ -113,15 +114,32 @@
 
   <div class="panel noprint" id="bonusPanel">
     <h2 style="font-size:1.1rem;margin:0 0 .6rem">Bonus Euros</h2>
-    <input type="search" id="bSearch" placeholder="Type a name to add a member" style="width:100%" dir="auto">
+    <div class="ball">
+      <div class="row" style="gap:.5rem">
+        <b>For everyone:</b>
+        <input type="number" id="bAllAmt" min="1" max="99" value="1" style="width:4.5rem" aria-label="Amount for everyone"> €
+        <button class="light" id="bApply" style="padding:.3rem .7rem">Apply to all rows</button>
+      </div>
+      <input type="text" id="bAllWhy" maxlength="100" dir="auto" placeholder="Same reason for everyone (optional)" style="width:100%;margin-top:.4rem">
+    </div>
+    <input type="search" id="bSearch" placeholder="Type a name to add a member" style="width:100%;margin-top:.6rem" dir="auto">
     <div id="bFound" class="mlist" hidden></div>
+    <details id="bPaste" style="margin-top:.6rem">
+      <summary style="cursor:pointer;font-weight:600">Add many members at once (paste names)</summary>
+      <textarea id="bNames" rows="5" dir="auto" placeholder="One name per line (or separated by commas)" style="width:100%;margin-top:.5rem;font:inherit;padding:.5rem;border-radius:10px;border:1px solid #c9d1e3"></textarea>
+      <div class="row" style="margin-top:.4rem;gap:.5rem">
+        <button class="light" id="bAddNames">Add these names</button>
+        <button class="light" id="bClearNames">Clear the box</button>
+      </div>
+      <div id="bPickMsg" style="margin-top:.5rem;font-size:.95rem"></div>
+    </details>
     <div id="bList"></div>
     <div class="row" style="margin-top:.8rem">
       <label for="bDate">Date</label><input type="date" id="bDate">
       <button id="giveBonus">Give bonuses</button>
     </div>
     <div id="bMsg" style="margin:.7rem 0 0;font-weight:600"></div>
-    <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">Add members, set each one's amount (1 to 99 €) and, if you like, the reason (the member sees it in the app when the bonus arrives), then give them all at once. A new row copies the amount and reason of the one above. Each member can get one bonus per date; to give more on the same day, put the full amount in that one bonus. It shows in their wallet as «بونص» the next time they open the app online.</p>
+    <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">Set the amount (1 to 99 €) and, if you like, the reason once under "For everyone" (the member sees the reason in the app when the bonus arrives), then add members with the search box or paste many names: each new row takes those values. You can still change any row on its own, or use "Apply to all rows". Then give them all at once. Each member can get one bonus per date; to give more on the same day, put the full amount in that one bonus. It shows in their wallet as «بونص» the next time they open the app online.</p>
   </div>
 
   <div class="panel noprint" id="versePanel">
