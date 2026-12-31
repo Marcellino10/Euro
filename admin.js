@@ -411,7 +411,11 @@
 
   /* ---------- verse of the day ---------- */
   function vMsg(text, ok) { $('vMsg').textContent = text; $('vMsg').className = ok === undefined ? '' : (ok ? 'ok' : 'bad'); }
-  function showVerseNow(v, lk) {
+  let curVerse = null;
+  function showVerseNow(v, lk, pushCount) {
+    curVerse = v || null;
+    $('vPush').hidden = !v;
+    if (typeof pushCount === 'number') $('vPhones').textContent = '🔔 ' + pushCount + (pushCount === 1 ? ' phone has' : ' phones have') + ' notifications on';
     $('vNowText').textContent = v ? v.text + (v.ref ? '\n— ' + v.ref : '') : 'no verse';
     $('vNowText').dir = 'auto';
     const box = $('vLikes');
@@ -424,18 +428,102 @@
     vMsg(busy);
     try {
       const j = await adminCall(Object.assign({ action: 'verse' }, body));
-      showVerseNow(j.verse, j.likes);
+      showVerseNow(j.verse, j.likes, j.pushCount);
       return j;
     } catch (e) {
       vMsg(e.message === 'unknown action' ? 'The sheet script is not updated yet: paste the new Code.gs and redeploy it.' : e.message, false);
     } finally { if (btn) btn.disabled = false; }
   }
+  /* ---------- notifications to phones (Web Push) ---------- */
+  // Each phone gets the verse encrypted with its own keys (RFC 8291, aes128gcm); the sheet only forwards it.
+  // The push "server key" (VAPID, RFC 8292) is the same ECDSA key that signs the codes.
+  function b64uBytes(s) {
+    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+    return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  }
+  function cat() {
+    const parts = Array.from(arguments), out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let i = 0; parts.forEach((p) => { out.set(p, i); i += p.length; });
+    return out;
+  }
+  async function hmac(k, data) {
+    const hk = await crypto.subtle.importKey('raw', k, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return new Uint8Array(await crypto.subtle.sign('HMAC', hk, data));
+  }
+  const ONE = new Uint8Array([1]);
+  async function encryptFor(sub, text) {
+    const ua = b64uBytes(sub.k), auth = b64uBytes(sub.a);
+    const uaKey = await crypto.subtle.importKey('raw', ua, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const as = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', as.publicKey));
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, as.privateKey, 256));
+    const ikm = await hmac(await hmac(auth, shared), cat(enc.encode('WebPush: info\0'), ua, asPub, ONE));
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const prk = await hmac(salt, ikm);
+    const cek = (await hmac(prk, cat(enc.encode('Content-Encoding: aes128gcm\0'), ONE))).slice(0, 16);
+    const nonce = (await hmac(prk, cat(enc.encode('Content-Encoding: nonce\0'), ONE))).slice(0, 12);
+    const aes = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aes, cat(enc.encode(text), new Uint8Array([2]))));
+    const head = new Uint8Array(21);
+    head.set(salt); new DataView(head.buffer).setUint32(16, 4096); head[20] = 65;
+    return b64u(cat(head, asPub, ct));
+  }
+  const vapidPublic = () => b64u(cat(new Uint8Array([4]), b64uBytes(key.privateKey.x), b64uBytes(key.privateKey.y)));
+  async function vapidJwt(aud) {
+    const part = (o) => b64u(enc.encode(JSON.stringify(o)));
+    const sub = location.protocol === 'https:' ? location.origin + '/' : 'mailto:euro-wallet@example.com';
+    const data = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: aud, exp: Math.floor(Date.now() / 1000) + 30 * 60, sub: sub });
+    const pk = await crypto.subtle.importKey('jwk', key.privateKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    return data + '.' + b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pk, enc.encode(data)));
+  }
+  // Returns a sentence for the message line
+  async function notifyPhones(v) {
+    const list = await adminCall({ action: 'pushList' });
+    if (!list.subs.length) return 'No phone has turned on notifications yet.';
+    const msg = JSON.stringify({ t: 'verse', id: v.id, text: v.text, ref: v.ref || '' });
+    const msgs = [], jwts = {};
+    for (const s of list.subs) {
+      try {
+        const aud = new URL(s.e).origin;
+        if (!jwts[aud]) jwts[aud] = await vapidJwt(aud);
+        msgs.push({ e: s.e, b: await encryptFor(s, msg) });
+      } catch (e) { /* a broken phone entry: skip it */ }
+    }
+    const r = await adminCall({ action: 'notify', k: vapidPublic(), jwts: jwts, msgs: msgs });
+    let t = '🔔 Notification sent to ' + r.sent + (r.sent === 1 ? ' phone.' : ' phones.');
+    if (r.removed) t += ' ' + r.removed + ' phone(s) no longer have the app and were removed from the list.';
+    const other = r.failed - r.removed;
+    if (other > 0) t += ' ' + other + ' failed' + (r.errors && r.errors.length ? ' (' + r.errors[0] + ')' : '') + '.';
+    return t;
+  }
+  async function notifyStep(v) {
+    try { return { ok: true, text: await notifyPhones(v) }; } catch (e) {
+      return { ok: false, text: e.message === 'unknown action' ? 'Notifications need the new Code.gs: paste it and redeploy it.' : 'Notification not sent: ' + e.message };
+    }
+  }
+  $('vPush').onclick = async () => {
+    if (!key) return alert('Load your admin-key.json file first.');
+    if (!curVerse || !confirm('Send the current verse again as a notification to all phones?')) return;
+    $('vPush').disabled = true; vMsg('Sending notification…');
+    const n = await notifyStep(curVerse);
+    vMsg(n.text, n.ok);
+    $('vPush').disabled = false;
+  };
+
   $('vSend').onclick = async () => {
     const text = $('vText').value.trim(), ref = $('vRef').value.trim();
     if (!text) return vMsg('Write the verse first.', false);
     if (!confirm('Send this verse to all members?\n\n' + text + (ref ? '\n— ' + ref : ''))) return;
     const j = await verseCall({ op: 'set', text: text, ref: ref }, $('vSend'), 'Sending…');
-    if (j) { vMsg('Sent. Members see it the next time they open the app online.', true); $('vText').value = ''; $('vRef').value = ''; }
+    if (!j) return;
+    $('vText').value = ''; $('vRef').value = '';
+    vMsg('Sent. Members see it the next time they open the app online.', true);
+    if ($('vNotify').checked && j.verse) {
+      $('vSend').disabled = true; vMsg('Sent. Sending notifications…');
+      const n = await notifyStep(j.verse);
+      vMsg('Verse sent. ' + n.text, n.ok);
+      $('vSend').disabled = false;
+    }
   };
   $('vRemove').onclick = async () => {
     if (!confirm('Remove the verse from the members\' app?')) return;

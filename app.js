@@ -34,6 +34,8 @@
       eCam: ['الكاميرا مش شغّالة', 'اسمح للتطبيق باستخدام الكاميرا من الإعدادات وجرّب تاني.'],
       bonusTitle: (v) => `🎁 بونص ${v} يورو!`, bonusText: 'الخادم إدّالك بونص. برافو عليك!',
       verseTitle: 'آية اليوم', like: '🤍 عجبتني الآية', liked: '❤️ حبّيت الآية دي', likedHist: 'حبّيت آية اليوم',
+      pushTip: '🔔 فعّل الإشعارات عشان توصلك آية اليوم حتى لو التطبيق مقفول', pushBtn: 'فعّل',
+      pushOnTitle: '🔔 الإشعارات اشتغلت', pushOnText: 'هتوصلك آية اليوم على الموبايل أول ما الخادم يبعتها.',
       install: 'تثبيت', tipIos: 'للتثبيت: دوس على زر المشاركة ثم «إضافة إلى الشاشة الرئيسية»',
       tipAndroid: 'ثبّت التطبيق على موبايلك عشان يشتغل من غير إنترنت', otherLang: 'English'
     },
@@ -59,6 +61,8 @@
       eCam: ['Camera not available', 'Allow camera access for this app in settings and try again.'],
       bonusTitle: (v) => `🎁 ${v} Euro bonus!`, bonusText: 'Your servant gave you a bonus. Well done!',
       verseTitle: 'Verse of the day', like: '🤍 I love this verse', liked: '❤️ You loved this verse', likedHist: 'Loved the verse of the day',
+      pushTip: '🔔 Turn on notifications to get the verse of the day even when the app is closed', pushBtn: 'Turn on',
+      pushOnTitle: '🔔 Notifications are on', pushOnText: 'You will get the verse of the day on your phone as soon as your servant sends it.',
       install: 'Install', tipIos: 'To install: tap the Share button, then "Add to Home Screen"',
       tipAndroid: 'Install the app on your phone so it works offline', otherLang: 'عربي'
     }
@@ -169,16 +173,20 @@
     return fresh;
   }
   async function sync() {
-    if (syncing || !CFG.syncUrl || !profile) return;
+    if (syncing || !CFG.syncUrl || !profile || navigator.onLine === false) return;
+    syncing = true;
+    const push = await pushToSend();
     const pending = events.filter((e) => !e.synced);
     const newLikes = likes.filter((l) => !l.synced);
-    if (!pending.length && !newLikes.length && profile.registered && Date.now() - lastPull < 10 * 60000) return;
-    if (navigator.onLine === false) return;
-    syncing = true; renderSync();
+    if (!pending.length && !newLikes.length && profile.registered && Date.now() - lastPull < 10 * 60000) { syncing = false; return; }
+    renderSync();
     try {
-      const j = await post({ v: 1, memberId: profile.id, name: profile.name, events: pending.map((e) => ({ code: e.code, ts: e.ts })),
-        likes: newLikes.map((l) => ({ id: l.id, ts: l.ts })) });
+      const body = { v: 1, memberId: profile.id, name: profile.name, events: pending.map((e) => ({ code: e.code, ts: e.ts })),
+        likes: newLikes.map((l) => ({ id: l.id, ts: l.ts })) };
+      if (push) body.push = push;
+      const j = await post(body);
       if (j && j.ok) {
+        if (push && j.push === true) store.set('pushSent', push.endpoint);
         mergeLikes(j.likes, newLikes);
         profile.registered = true; store.set('profile', profile);
         const before = total();
@@ -221,6 +229,63 @@
     const b = $('verseLike'); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
     sync();
   };
+
+  /* ---------- notifications (verse of the day with the app closed) ---------- */
+  // iPhone: only from the home-screen app, iOS 16.4 or newer (otherwise PushManager is missing and nothing shows)
+  const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  function b64uBytes(s) {
+    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+    return Uint8Array.from(b, (c) => c.charCodeAt(0));
+  }
+  // The push "server key" is the same public key that checks the codes (04 || x || y)
+  function serverKey() {
+    const k = new Uint8Array(65);
+    k[0] = 4; k.set(b64uBytes(CFG.publicKey.x), 1); k.set(b64uBytes(CFG.publicKey.y), 33);
+    return k;
+  }
+  async function pushSub() {
+    if (!pushOk || Notification.permission !== 'granted' || !CFG.publicKey) return null;
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 5000))]);
+    if (!reg || !reg.pushManager) return null;
+    return (await reg.pushManager.getSubscription()) ||
+      reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey() });
+  }
+  // This phone's push address, when the sheet doesn't have it yet
+  async function pushToSend() {
+    try {
+      // never let a slow push service hold up sending Euros
+      const sub = await Promise.race([pushSub(), new Promise((r) => setTimeout(() => r(null), 8000))]);
+      if (!sub || sub.endpoint === store.get('pushSent', '')) return null;
+      const j = sub.toJSON();
+      return { endpoint: j.endpoint, keys: { p256dh: j.keys.p256dh, auth: j.keys.auth } };
+    } catch (e) { return null; }
+  }
+  function renderPushTip() {
+    $('pushTip').hidden = !(pushOk && profile && Notification.permission === 'default' && !store.get('pushClosed', false));
+  }
+  $('pushBtn').onclick = async () => {
+    let p;
+    try { p = await Notification.requestPermission(); } catch (e) { p = Notification.permission; }
+    $('pushTip').hidden = true;
+    if (p !== 'granted') { if (p === 'denied') store.set('pushClosed', true); return; }
+    lastPull = 0; sync();
+    popups.push(() => {
+      $('resultIcon').textContent = '🔔';
+      $('resultTitle').textContent = t('pushOnTitle');
+      $('resultText').textContent = t('pushOnText');
+      $('resultAgain').hidden = true;
+      $('result').hidden = false;
+    });
+    nextPopup();
+  };
+  $('pushClose').onclick = () => { $('pushTip').hidden = true; store.set('pushClosed', true); };
+  // A notification arrived (or was tapped) while the app is open: show the verse now
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+    const d = e.data || {};
+    if (d.type !== 'verse') return;
+    if (d.verse && d.verse.text) { takeVerse(d.verse); render(); setTimeout(nextPopup, 60); }
+    else { lastPull = 0; sync(); }
+  });
 
   // Verse of the day from the sheet: null = the servant removed it, missing = older sheet script (keep ours)
   function takeVerse(v) {
@@ -286,6 +351,7 @@
     $('memberId').textContent = profile.id;
     $('balance').textContent = total();
     renderSync();
+    renderPushTip();
 
     $('verseCard').hidden = !verse;
     if (verse) {

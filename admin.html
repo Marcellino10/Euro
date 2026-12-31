@@ -146,16 +146,20 @@
     <h2 style="font-size:1.1rem;margin:0 0 .6rem">Verse of the day</h2>
     <div id="vNow" class="vnow">Now showing: <span id="vNowText">…</span>
       <div id="vLikes" class="vlikes" hidden></div>
+      <div id="vPhones" style="margin-top:.3rem;font-size:.9rem;color:#6b7690"></div>
       <button class="light" id="vRefresh" style="margin-top:.4rem;padding:.25rem .7rem;font-size:.85rem">Refresh</button>
+      <button class="light" id="vPush" hidden style="margin-top:.4rem;padding:.25rem .7rem;font-size:.85rem">🔔 Notify phones again</button>
     </div>
     <textarea id="vText" rows="4" maxlength="500" dir="auto" placeholder="اكتب الآية هنا"></textarea>
     <input type="text" id="vRef" maxlength="80" dir="auto" placeholder="Reference, e.g. يوحنا ٣: ١٦" style="width:100%;margin-top:.4rem">
+    <label style="display:flex;gap:.4rem;align-items:center;margin-top:.5rem;font-size:.95rem"><input type="checkbox" id="vNotify" checked> Also send it as a notification to phones that turned notifications on</label>
     <div class="row" style="margin-top:.5rem">
       <button id="vSend">Send verse</button>
       <button class="light" id="vRemove">Remove verse</button>
     </div>
     <div id="vMsg" style="margin:.7rem 0 0;font-weight:600"></div>
-    <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">Send it whenever you like. Members see it as a pop-up the next time they open the app online, then as a card on their home screen (also offline) until you send a new one or remove it.</p>
+    <p style="margin:.4rem 0 0;font-size:.9rem;color:#6b7690">Send it whenever you like. Members see it as a pop-up the next time they open the app online, then as a card on their home screen (also offline) until you send a new one or remove it.
+      Members who tapped «🔔 فعّل» in the app also get it as a notification, even with the app closed (iPhone: iOS 16.4 or newer, app added to the home screen).</p>
   </div>
 </main>
 <script src="config.js"></script>
