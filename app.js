@@ -531,7 +531,23 @@
   if (/iphone|ipad|ipod/i.test(navigator.userAgent)) showTip(t('tipIos'), false);
 
   /* ---------- start ---------- */
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // A new version finished downloading (only possible online): reload once so it shows straight away,
+    // but only at a calm moment, never while scanning, typing, sending or showing a pop-up.
+    // The very first install (no old version) doesn't reload.
+    let hadOld = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    const calm = () => !scanning && !syncing && $('result').hidden &&
+      !(document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
+    const reloadWhenCalm = () => { if (calm()) location.reload(); else setTimeout(reloadWhenCalm, 2000); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadOld) { hadOld = true; return; }   // first install took over: later versions do reload
+      if (reloading) return;
+      reloading = true;
+      reloadWhenCalm();
+    });
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
   window.addEventListener('online', sync);
   setInterval(sync, 60000);
   window.__euro = { redeem: handleCode, sync: sync };
